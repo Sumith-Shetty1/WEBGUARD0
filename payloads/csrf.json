@@ -1,0 +1,4 @@
+[
+  { "payload": "csrf_probe",        "description": "Check for CSRF token presence in form" },
+  { "payload": "csrf_missing_token","description": "Submit form without CSRF token" }
+]

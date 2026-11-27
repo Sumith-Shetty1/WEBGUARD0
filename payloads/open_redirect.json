@@ -1,0 +1,6 @@
+[
+  { "payload": "http://evil.example.com",        "description": "Direct external URL" },
+  { "payload": "//evil.example.com",             "description": "Protocol-relative URL" },
+  { "payload": "https://evil.example.com",       "description": "HTTPS external URL" },
+  { "payload": "/\\evil.example.com",            "description": "Backslash bypass" }
+]

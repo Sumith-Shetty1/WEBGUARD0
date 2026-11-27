@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WebGuard – Security Testing Platform</title>
+  <link rel="stylesheet" href="/static/css/style.css" />
+  <!-- Chart.js via CDN (permitted per spec) -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+</head>
+<body>
+
+<!-- ═══════════════════════════════════════ HEADER ═══════════════════════════ -->
+<header class="topbar">
+  <div class="topbar-brand">
+    <span class="shield">🛡</span>
+    <span class="brand-name">WebGuard</span>
+    <span class="brand-sub">AI-Assisted Security Testing Platform</span>
+  </div>
+  <div class="topbar-meta">Academic Lab Mode · Authorised Targets Only</div>
+</header>
+
+<!-- ═══════════════════════════════════════ MAIN ════════════════════════════ -->
+<main class="container">
+
+  <!-- ── Scan Configuration ─────────────────────────────────────────────── -->
+  <section class="card" id="config-card">
+    <h2 class="card-title">⚙ Scan Configuration</h2>
+    <form id="scan-form">
+      <div class="form-row">
+        <label for="target-url">Target URL</label>
+        <input
+          type="url" id="target-url" name="target_url"
+          placeholder="http://localhost:8080"
+          value="http://localhost:8080" required
+        />
+      </div>
+
+      <div class="form-row">
+        <label>Scanner Modules</label>
+        <div class="checkbox-grid">
+          <label class="cb-label"><input type="checkbox" name="module" value="sqli"           checked /> SQL Injection</label>
+          <label class="cb-label"><input type="checkbox" name="module" value="xss"            checked /> XSS (Reflected)</label>
+          <label class="cb-label"><input type="checkbox" name="module" value="csrf"                  /> CSRF (Stub)</label>
+          <label class="cb-label"><input type="checkbox" name="module" value="path_traversal"        /> Path Traversal (Stub)</label>
+          <label class="cb-label"><input type="checkbox" name="module" value="open_redirect"         /> Open Redirect (Stub)</label>
+          <label class="cb-label"><input type="checkbox" name="module" value="playwright"            /> DOM-XSS (Playwright)</label>
+        </div>
+      </div>
+
+      <button type="submit" class="btn btn-primary" id="start-btn">▶ Start Scan</button>
+    </form>
+  </section>
+
+  <!-- ── Progress ───────────────────────────────────────────────────────── -->
+  <section class="card hidden" id="progress-card">
+    <h2 class="card-title">⏳ Scan Progress</h2>
+    <div class="progress-meta">
+      <span>Scan ID: <strong id="prog-scan-id">—</strong></span>
+      <span class="badge" id="prog-status">Pending</span>
+    </div>
+    <div class="progress-bar-track">
+      <div class="progress-bar-fill" id="progress-fill"></div>
+    </div>
+    <div class="progress-log" id="progress-log"></div>
+  </section>
+
+  <!-- ── Dashboard ──────────────────────────────────────────────────────── -->
+  <section class="card hidden" id="dashboard-card">
+    <div class="dashboard-header">
+      <h2 class="card-title">📊 Findings Dashboard</h2>
+      <div class="dashboard-actions">
+        <button class="btn btn-outline" id="refresh-btn">↻ Refresh</button>
+        <button class="btn btn-secondary" id="export-btn">⬇ Export PDF</button>
+      </div>
+    </div>
+
+    <!-- Chart Row -->
+    <div class="chart-row">
+      <div class="chart-box">
+        <h3>Severity Distribution</h3>
+        <canvas id="sev-pie" width="260" height="260"></canvas>
+      </div>
+      <div class="chart-box">
+        <h3>Findings by Type</h3>
+        <canvas id="type-bar" width="420" height="260"></canvas>
+      </div>
+    </div>
+
+    <!-- Summary Stats -->
+    <div class="stats-row" id="stats-row">
+      <div class="stat-box high"  id="stat-high">  <span class="stat-num">0</span><span class="stat-lbl">High</span>  </div>
+      <div class="stat-box med"   id="stat-med">   <span class="stat-num">0</span><span class="stat-lbl">Medium</span></div>
+      <div class="stat-box low"   id="stat-low">   <span class="stat-num">0</span><span class="stat-lbl">Low</span>   </div>
+      <div class="stat-box total" id="stat-total"> <span class="stat-num">0</span><span class="stat-lbl">Total</span> </div>
+    </div>
+
+    <!-- Findings Table -->
+    <div class="table-wrap">
+      <table class="findings-table" id="findings-table">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Type</th>
+            <th>Endpoint</th>
+            <th>Parameter</th>
+            <th>Payload</th>
+            <th>Evidence</th>
+            <th>Severity</th>
+            <th>Confidence</th>
+            <th>Remediation</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody id="findings-body">
+          <tr><td colspan="10" class="empty-row">No findings yet.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ── Past Scans ─────────────────────────────────────────────────────── -->
+  <section class="card" id="history-card">
+    <div class="dashboard-header">
+      <h2 class="card-title">🗂 Scan History</h2>
+      <button class="btn btn-outline btn-sm" id="load-history-btn">Load</button>
+    </div>
+    <div class="table-wrap">
+      <table class="findings-table" id="history-table">
+        <thead>
+          <tr><th>ID</th><th>Target</th><th>Status</th><th>Start</th><th>End</th><th>Action</th></tr>
+        </thead>
+        <tbody id="history-body">
+          <tr><td colspan="6" class="empty-row">Click Load to view history.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+</main>
+
+<!-- ═══════════════════════════════════════ REMEDIATION MODAL ════════════ -->
+<div class="modal-overlay hidden" id="modal-overlay">
+  <div class="modal">
+    <div class="modal-header">
+      <h3>🔧 AI Remediation Advice</h3>
+      <button class="modal-close" id="modal-close">✕</button>
+    </div>
+    <div class="modal-body">
+      <p class="modal-meta" id="modal-meta"></p>
+      <pre class="modal-advice" id="modal-advice">Loading…</pre>
+    </div>
+  </div>
+</div>
+
+<script src="/static/js/app.js"></script>
+</body>
+</html>

