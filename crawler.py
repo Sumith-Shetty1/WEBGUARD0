@@ -61,7 +61,7 @@ def crawl(
     timeout: int = REQUEST_TIMEOUT,
 ) -> CrawlResult:
     sess = session or requests.Session()
-    sess.headers.update({"User-Agent": "WebGuard-Crawler/1.0 (academic lab)"})
+    # User-Agent override REMOVED to preserve DVWA session
 
     result = CrawlResult()
     queue: deque[tuple[str, int]] = deque([(start_url, 0)])
@@ -69,8 +69,8 @@ def crawl(
     while queue and len(result.visited_urls) < max_urls:
         current_url, depth = queue.popleft()
 
-        # CRITICAL FIX: Skip logout links
-        if "logout" in current_url.lower():
+        # Skip logout and login links
+        if any(x in current_url.lower() for x in ("logout", "login.php", "setup.php", "security.php")):
             continue
 
         if current_url in result.visited_urls:
@@ -86,6 +86,11 @@ def crawl(
             logger.debug("Skipping %s – %s", current_url, exc)
             continue
 
+        # If redirected to login, session is dead. Skip extracting forms from the login page.
+        if "login.php" in resp.url:
+            logger.warning("Session dropped! Redirected to login while trying to crawl %s", current_url)
+            continue
+
         result.visited_urls.add(current_url)
         result.links.append(current_url)
 
@@ -98,14 +103,15 @@ def crawl(
             continue
 
         soup = BeautifulSoup(resp.text, "html.parser")
-        result.forms.extend(_extract_forms(current_url, soup))
+        # Use resp.url (the final URL after redirects) instead of current_url
+        result.forms.extend(_extract_forms(resp.url, soup))
 
         if depth < max_depth:
             for a_tag in soup.find_all("a", href=True):
                 href = a_tag["href"]
-                next_url = urljoin(current_url, href).split("#")[0].rstrip("/")
+                next_url = urljoin(resp.url, href).split("#")[0].rstrip("/")
                 
-                if "logout" in next_url.lower():
+                if any(x in next_url.lower() for x in ("logout", "login.php")):
                     continue
                     
                 if next_url not in result.visited_urls and _same_host(start_url, next_url):

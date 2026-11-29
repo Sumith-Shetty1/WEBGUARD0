@@ -51,6 +51,16 @@ def _run_scan(scan_id: int, target_url: str, modules: list[str]) -> None:
 
         _emit(scan_id, "progress", "Crawling target…")
         crawl_result = crawler.crawl(target_url, session=session)
+        
+        # --- NEW: Filter out dangerous forms that reset the DB ---
+        safe_forms = []
+        for f in crawl_result.forms:
+            action = f["action"].lower()
+            if any(x in action for x in ("setup.php", "login.php", "logout.php", "security.php")):
+                continue
+            safe_forms.append(f)
+        crawl_result.forms = safe_forms
+        # ---------------------------------------------------------
         _emit(scan_id, "progress", f"Crawl complete: {len(crawl_result.visited_urls)} URLs, {len(crawl_result.forms)} forms.")
 
         # Re-login just in case crawler hit a logout link
