@@ -32,11 +32,11 @@ services:
     restart: unless-stopped
 
   # ── Mutillidae II ─────────────────────────────────────────────
-  mutillidae:
-    image: webpwnized/mutillidae:latest
-    container_name: webguard-mutillidae
-    ports:
-      - "8081:80"
-    networks:
-      - webguard-lab
-    restart: unless-stopped
+  #mutillidae:
+   # image: webpwnized/mutillidae:latest
+   # container_name: webguard-mutillidae
+   # ports:
+   #   - "8081:80"
+   # networks:
+   #   - webguard-lab
+   # restart: unless-stopped

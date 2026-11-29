@@ -1,12 +1,5 @@
 """
 crawler.py – Requests + BeautifulSoup4 web crawler.
-
-Crawls a validated target URL to a configurable depth, collecting:
-  - All reachable page URLs
-  - HTML forms (action, method, input fields)
-  - Query-string parameters
-
-Duplicate requests are prevented via a visited_urls set.
 """
 from __future__ import annotations
 
@@ -22,23 +15,17 @@ from config import MAX_CRAWL_DEPTH, MAX_URLS, REQUEST_TIMEOUT
 
 logger = logging.getLogger(__name__)
 
-
 class CrawlResult:
-    """Container returned by :func:`crawl`."""
-
     def __init__(self) -> None:
         self.visited_urls: set[str] = set()
         self.forms: list[dict[str, Any]] = []
         self.links: list[str] = []
-        self.query_params: dict[str, list[str]] = {}  # url -> [param names]
-
+        self.query_params: dict[str, list[str]] = {}
 
 def _same_host(base: str, url: str) -> bool:
     return urlparse(base).netloc == urlparse(url).netloc
 
-
 def _extract_forms(page_url: str, soup: BeautifulSoup) -> list[dict[str, Any]]:
-    """Return a list of form descriptors found in *soup*."""
     forms: list[dict[str, Any]] = []
     for form in soup.find_all("form"):
         action = form.get("action", "")
@@ -65,7 +52,6 @@ def _extract_forms(page_url: str, soup: BeautifulSoup) -> list[dict[str, Any]]:
         )
     return forms
 
-
 def crawl(
     start_url: str,
     *,
@@ -74,21 +60,6 @@ def crawl(
     max_urls: int = MAX_URLS,
     timeout: int = REQUEST_TIMEOUT,
 ) -> CrawlResult:
-    """
-    BFS crawl starting at *start_url*.
-
-    Parameters
-    ----------
-    start_url:  Validated, normalised target URL.
-    session:    Optional pre-configured requests.Session (useful for auth).
-    max_depth:  Maximum link-follow depth (default from config).
-    max_urls:   Hard cap on URLs visited (default from config).
-    timeout:    Per-request timeout in seconds.
-
-    Returns
-    -------
-    CrawlResult populated with discovered URLs, forms, and query params.
-    """
     sess = session or requests.Session()
     sess.headers.update({"User-Agent": "WebGuard-Crawler/1.0 (academic lab)"})
 
@@ -97,6 +68,10 @@ def crawl(
 
     while queue and len(result.visited_urls) < max_urls:
         current_url, depth = queue.popleft()
+
+        # CRITICAL FIX: Skip logout links
+        if "logout" in current_url.lower():
+            continue
 
         if current_url in result.visited_urls:
             continue
@@ -114,32 +89,27 @@ def crawl(
         result.visited_urls.add(current_url)
         result.links.append(current_url)
 
-        # Collect query parameters
         qs = parse_qs(urlparse(current_url).query)
         if qs:
             result.query_params[current_url] = list(qs.keys())
 
-        # Only parse HTML responses
         content_type = resp.headers.get("Content-Type", "")
         if "html" not in content_type:
             continue
 
         soup = BeautifulSoup(resp.text, "html.parser")
-
-        # Extract forms on this page
         result.forms.extend(_extract_forms(current_url, soup))
 
-        # Enqueue child links
         if depth < max_depth:
             for a_tag in soup.find_all("a", href=True):
                 href = a_tag["href"]
                 next_url = urljoin(current_url, href).split("#")[0].rstrip("/")
-                if next_url not in result.visited_urls and _same_host(
-                    start_url, next_url
-                ):
+                
+                if "logout" in next_url.lower():
+                    continue
+                    
+                if next_url not in result.visited_urls and _same_host(start_url, next_url):
                     queue.append((next_url, depth + 1))
 
-    logger.info(
-        "Crawl finished: %d URLs, %d forms.", len(result.visited_urls), len(result.forms)
-    )
+    logger.info("Crawl finished: %d URLs, %d forms.", len(result.visited_urls), len(result.forms))
     return result

@@ -35,8 +35,8 @@ AUTHORIZED_TARGETS: list[str] = [
 
 # --- OpenAI ------------------------------------------------------------------
 OPENAI_API_KEY: str = os.environ.get("OPENAI_API_KEY", "")
-OPENAI_MODEL: str = os.environ.get("OPENAI_MODEL", "gpt-3.5-turbo")
-
+OPENAI_MODEL: str = os.environ.get("OPENAI_MODEL", "openai/gpt-oss-20b")
+OPENAI_BASE_URL: str = os.environ.get("OPENAI_BASE_URL", "")
 # --- Paths -------------------------------------------------------------------
 BASE_DIR: str = os.path.dirname(os.path.abspath(__file__))
 DB_PATH: str = os.path.join(BASE_DIR, "webguard.db")
