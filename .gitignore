@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.env
+webguard.db
+*.db-shm
+*.db-wal
+reports/*.pdf
+screenshots/*.png
+.pytest_cache/
+flask_out.txt
+flask_err.txt
