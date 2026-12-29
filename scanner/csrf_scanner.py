@@ -39,21 +39,23 @@ def scan(
         if method != "POST":
             continue  # CSRF is relevant only for state-changing POST forms
 
-        input_names = {inp["name"].lower() for inp in form["inputs"]}
+        action = form.get("action", "")
+        inputs = form.get("inputs", [])
+        input_names = {(inp.get("name", "") or "").lower() for inp in inputs}
         has_token = bool(input_names & _CSRF_TOKEN_NAMES)
 
         if not has_token:
             findings.append(
                 {
                     "vulnerability_type": "CSRF",
-                    "endpoint": form["action"],
+                    "endpoint": action,
                     "parameter": "(form)",
                     "payload": "csrf_probe",
-                    "evidence": f"POST form at {form['action']} has no detectable CSRF token field.",
+                    "evidence": f"POST form at {action} has no detectable CSRF token field.",
                     "severity": "Medium",
                     "confidence": "Low",
                 }
             )
-            logger.info("[CSRF-stub] Potential missing token on %s", form["action"])
+            logger.info("[CSRF-stub] Potential missing token on %s", action)
 
     return findings

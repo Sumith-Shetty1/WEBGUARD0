@@ -121,14 +121,27 @@ function updateCharts(findings) {
     typeCounts[f.vulnerability_type] = (typeCounts[f.vulnerability_type] || 0) + 1;
   });
 
-  sevPieChart.data.datasets[0].data = [counts.High, counts.Medium, counts.Low];
-  sevPieChart.update();
+  if (findings.length === 0) {
+    sevPieChart.data.labels = ["No findings"];
+    sevPieChart.data.datasets[0].data = [1];
+    sevPieChart.data.datasets[0].backgroundColor = ["#475569"];
+    sevPieChart.update();
 
-  const labels = Object.keys(typeCounts);
-  const data   = labels.map(l => typeCounts[l]);
-  typeBarChart.data.labels = labels;
-  typeBarChart.data.datasets[0].data = data;
-  typeBarChart.update();
+    typeBarChart.data.labels = ["No findings"];
+    typeBarChart.data.datasets[0].data = [0];
+    typeBarChart.update();
+  } else {
+    sevPieChart.data.labels = ["High", "Medium", "Low"];
+    sevPieChart.data.datasets[0].data = [counts.High, counts.Medium, counts.Low];
+    sevPieChart.data.datasets[0].backgroundColor = ["#ef4444", "#f59e0b", "#22c55e"];
+    sevPieChart.update();
+
+    const labels = Object.keys(typeCounts);
+    const data   = labels.map(l => typeCounts[l]);
+    typeBarChart.data.labels = labels;
+    typeBarChart.data.datasets[0].data = data;
+    typeBarChart.update();
+  }
 
   statHigh.textContent  = counts.High;
   statMed.textContent   = counts.Medium;
