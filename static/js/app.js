@@ -114,39 +114,44 @@ function initCharts() {
 }
 
 function updateCharts(findings) {
+  const list = Array.isArray(findings) ? findings : [];
   const counts = { High: 0, Medium: 0, Low: 0 };
   const typeCounts = {};
-  findings.forEach(f => {
-    counts[f.severity] = (counts[f.severity] || 0) + 1;
-    typeCounts[f.vulnerability_type] = (typeCounts[f.vulnerability_type] || 0) + 1;
+  list.forEach(f => {
+    const sev = f && f.severity ? f.severity : "Low";
+    const vtype = f && f.vulnerability_type ? f.vulnerability_type : "Unknown";
+    counts[sev] = (counts[sev] || 0) + 1;
+    typeCounts[vtype] = (typeCounts[vtype] || 0) + 1;
   });
 
-  if (findings.length === 0) {
-    sevPieChart.data.labels = ["No findings"];
-    sevPieChart.data.datasets[0].data = [1];
-    sevPieChart.data.datasets[0].backgroundColor = ["#475569"];
-    sevPieChart.update();
+  if (sevPieChart && typeBarChart) {
+    if (list.length === 0) {
+      sevPieChart.data.labels = ["No findings"];
+      sevPieChart.data.datasets[0].data = [1];
+      sevPieChart.data.datasets[0].backgroundColor = ["#475569"];
+      sevPieChart.update();
 
-    typeBarChart.data.labels = ["No findings"];
-    typeBarChart.data.datasets[0].data = [0];
-    typeBarChart.update();
-  } else {
-    sevPieChart.data.labels = ["High", "Medium", "Low"];
-    sevPieChart.data.datasets[0].data = [counts.High, counts.Medium, counts.Low];
-    sevPieChart.data.datasets[0].backgroundColor = ["#ef4444", "#f59e0b", "#22c55e"];
-    sevPieChart.update();
+      typeBarChart.data.labels = ["No findings"];
+      typeBarChart.data.datasets[0].data = [0];
+      typeBarChart.update();
+    } else {
+      sevPieChart.data.labels = ["High", "Medium", "Low"];
+      sevPieChart.data.datasets[0].data = [counts.High, counts.Medium, counts.Low];
+      sevPieChart.data.datasets[0].backgroundColor = ["#ef4444", "#f59e0b", "#22c55e"];
+      sevPieChart.update();
 
-    const labels = Object.keys(typeCounts);
-    const data   = labels.map(l => typeCounts[l]);
-    typeBarChart.data.labels = labels;
-    typeBarChart.data.datasets[0].data = data;
-    typeBarChart.update();
+      const labels = Object.keys(typeCounts);
+      const data   = labels.map(l => typeCounts[l]);
+      typeBarChart.data.labels = labels;
+      typeBarChart.data.datasets[0].data = data;
+      typeBarChart.update();
+    }
   }
 
   statHigh.textContent  = counts.High;
   statMed.textContent   = counts.Medium;
   statLow.textContent   = counts.Low;
-  statTotal.textContent = findings.length;
+  statTotal.textContent = list.length;
 }
 
 // ── Findings table ────────────────────────────────────────────
@@ -182,12 +187,17 @@ function renderFindings(findings) {
 async function loadFindings(scanId) {
   try {
     const res = await fetch(`/api/scans/${scanId}/findings`);
-    const findings = await res.json();
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const findings = Array.isArray(data) ? data : [];
     renderFindings(findings);
     updateCharts(findings);
-    dashboardCard.classList.remove("hidden");
   } catch (e) {
     console.error("Failed to load findings", e);
+    renderFindings([]);
+    updateCharts([]);
+  } finally {
+    dashboardCard.classList.remove("hidden");
   }
 }
 
@@ -269,9 +279,26 @@ function subscribeSSE(scanId) {
 
   evtSource = new EventSource(`/api/scans/${scanId}/events`);
   progressStep = 5;
+  let scanFinished = false;
+
+  function finishProgressUI() {
+    scanFinished = true;
+    if (evtSource) {
+      evtSource.close();
+      evtSource = null;
+    }
+    startBtn.disabled = false;
+    startBtn.textContent = "▶ Start Scan";
+  }
 
   evtSource.addEventListener("progress", e => {
     logLine(e.data);
+    progressStep = Math.min(progressStep + 10, 90);
+    bumpProgress(progressStep);
+  });
+
+  evtSource.addEventListener("module_error", e => {
+    logLine("⚠ Warning: " + (e.data || "Module error (continuing scan)"));
     progressStep = Math.min(progressStep + 10, 90);
     bumpProgress(progressStep);
   });
@@ -284,23 +311,27 @@ function subscribeSSE(scanId) {
   evtSource.addEventListener("done", e => {
     logLine("✅ " + e.data);
     bumpProgress(100);
-    evtSource.close();
-    startBtn.disabled = false;
-    startBtn.textContent = "▶ Start Scan";
+    finishProgressUI();
     loadFindings(scanId);
   });
 
   evtSource.addEventListener("error", e => {
-    logLine("❌ Error: " + (e.data || "Unknown error"));
+    // Only treat as a fatal scan error if the server explicitly sent an error payload.
+    // Native EventSource connection errors have e.data === undefined and are handled by onerror.
+    if (typeof e.data !== "string" || !e.data) return;
+    logLine("❌ Error: " + e.data);
     setBadge(progStatus, "Failed");
     bumpProgress(100);
-    evtSource.close();
-    startBtn.disabled = false;
-    startBtn.textContent = "▶ Start Scan";
+    finishProgressUI();
+    loadFindings(scanId);
   });
 
   evtSource.onerror = () => {
-    // SSE connection closed normally after 'done' – ignore
+    if (scanFinished) return;
+    logLine("⚠ Progress stream closed.");
+    bumpProgress(100);
+    finishProgressUI();
+    loadFindings(scanId);
   };
 }
 

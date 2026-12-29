@@ -44,10 +44,26 @@ def _emit(scan_id: int, event_type: str, data: str) -> None:
     except queue.Full:
         pass
 
+def _normalize_finding(raw: Any) -> dict[str, str] | None:
+    """Coerce a raw scanner finding into a consistent dict of strings."""
+    if not isinstance(raw, dict):
+        return None
+    return {
+        "vulnerability_type": str(raw.get("vulnerability_type") or "Unknown"),
+        "endpoint": str(raw.get("endpoint") or ""),
+        "parameter": str(raw.get("parameter") or ""),
+        "payload": str(raw.get("payload") or ""),
+        "evidence": str(raw.get("evidence") or ""),
+        "severity": str(raw.get("severity") or "Low"),
+        "confidence": str(raw.get("confidence") or "Low"),
+    }
+
+
 def _run_scan(scan_id: int, target_url: str, modules: list[str]) -> None:
     start_time = datetime.now(timezone.utc).isoformat()
     update_scan_status(scan_id, "In Progress", start_time=start_time)
     _emit(scan_id, "status", "In Progress")
+    terminal_emitted = False
 
     try:
         import crawler
@@ -58,17 +74,21 @@ def _run_scan(scan_id: int, target_url: str, modules: list[str]) -> None:
         # --- Setup Authenticated Session (with CSRF token) ---
         session = requests.Session()
         if "localhost:8080" in target_url:
-            login_page = session.get("http://localhost:8080/login.php")
-            soup = BeautifulSoup(login_page.text, "html.parser")
-            token_input = soup.find("input", {"name": "user_token"})
-            user_token = token_input["value"] if token_input else ""
-            session.post("http://localhost:8080/login.php", data={
-                "username": "admin",
-                "password": "password",
-                "Login": "Login",
-                "user_token": user_token,
-            })
-            _emit(scan_id, "progress", "Authenticated with DVWA (CSRF token handled).")
+            try:
+                login_page = session.get("http://localhost:8080/login.php", timeout=10)
+                soup = BeautifulSoup(login_page.text, "html.parser")
+                token_input = soup.find("input", {"name": "user_token"})
+                user_token = token_input["value"] if token_input and token_input.has_attr("value") else ""
+                session.post("http://localhost:8080/login.php", data={
+                    "username": "admin",
+                    "password": "password",
+                    "Login": "Login",
+                    "user_token": user_token,
+                }, timeout=10)
+                _emit(scan_id, "progress", "Authenticated with DVWA (CSRF token handled).")
+            except Exception as exc:
+                logger.warning("DVWA pre-login failed: %s", exc)
+                _emit(scan_id, "module_error", f"DVWA login warning: {exc}")
 
         # 1. Crawl
         _emit(scan_id, "progress", "Crawling target…")
@@ -77,20 +97,24 @@ def _run_scan(scan_id: int, target_url: str, modules: list[str]) -> None:
 
         # --- RE-LOGIN (in case the crawler hit /logout.php) ---
         if "localhost:8080" in target_url:
-            login_page = session.get("http://localhost:8080/login.php")
-            soup = BeautifulSoup(login_page.text, "html.parser")
-            token_input = soup.find("input", {"name": "user_token"})
-            user_token = token_input["value"] if token_input else ""
-            session.post("http://localhost:8080/login.php", data={
-                "username": "admin",
-                "password": "password",
-                "Login": "Login",
-                "user_token": user_token,
-            })
-            _emit(scan_id, "progress", "Re-authenticated with DVWA after crawl.")
+            try:
+                login_page = session.get("http://localhost:8080/login.php", timeout=10)
+                soup = BeautifulSoup(login_page.text, "html.parser")
+                token_input = soup.find("input", {"name": "user_token"})
+                user_token = token_input["value"] if token_input and token_input.has_attr("value") else ""
+                session.post("http://localhost:8080/login.php", data={
+                    "username": "admin",
+                    "password": "password",
+                    "Login": "Login",
+                    "user_token": user_token,
+                }, timeout=10)
+                _emit(scan_id, "progress", "Re-authenticated with DVWA after crawl.")
+            except Exception as exc:
+                logger.warning("DVWA post-crawl re-login failed: %s", exc)
+                _emit(scan_id, "module_error", f"DVWA re-login warning: {exc}")
 
-        # 2. Run selected scanners
-        all_raw_findings: list[dict[str, Any]] = []
+        # 2. Run selected scanners (each isolated in its own try/except)
+        all_raw_findings: list[dict[str, str]] = []
         module_map = {
             "sqli": ("scanner.sqli_scanner", "SQLi"),
             "xss": ("scanner.xss_scanner", "XSS"),
@@ -113,11 +137,15 @@ def _run_scan(scan_id: int, target_url: str, modules: list[str]) -> None:
                     crawl_result.query_params,
                     session=session,
                 )
-                all_raw_findings.extend(raw)
-                _emit(scan_id, "progress", f"{label}: {len(raw)} finding(s).")
+                normalized = [
+                    nf for item in (raw or [])
+                    if (nf := _normalize_finding(item)) is not None
+                ]
+                all_raw_findings.extend(normalized)
+                _emit(scan_id, "progress", f"{label}: {len(normalized)} finding(s).")
             except Exception as exc:
                 logger.exception("Scanner module %s failed", mod_path)
-                _emit(scan_id, "progress", f"{label} error: {exc}")
+                _emit(scan_id, "module_error", f"{label} error: {exc}")
 
         # Playwright DOM-XSS
         if "playwright" in modules:
@@ -125,41 +153,59 @@ def _run_scan(scan_id: int, target_url: str, modules: list[str]) -> None:
             try:
                 import playwright_scanner
                 raw = playwright_scanner.scan(target_url, scan_id=scan_id)
-                all_raw_findings.extend(raw)
-                _emit(scan_id, "progress", f"DOM-XSS: {len(raw)} finding(s).")
+                normalized = [
+                    nf for item in (raw or [])
+                    if (nf := _normalize_finding(item)) is not None
+                ]
+                all_raw_findings.extend(normalized)
+                _emit(scan_id, "progress", f"DOM-XSS: {len(normalized)} finding(s).")
             except Exception as exc:
                 logger.exception("Playwright scanner failed")
-                _emit(scan_id, "progress", f"Playwright error: {exc}")
+                _emit(scan_id, "module_error", f"Playwright error: {exc}")
 
         # 3. Persist findings + AI advice
         _emit(scan_id, "progress", "Saving findings…")
         for f in all_raw_findings:
-            advice = get_remediation(
-                f["vulnerability_type"], f["endpoint"],
-                f.get("parameter", ""), f.get("payload", ""),
-            )
-            insert_finding(
-                scan_id=scan_id,
-                vulnerability_type=f["vulnerability_type"],
-                endpoint=f["endpoint"],
-                parameter=f.get("parameter", ""),
-                payload=f.get("payload", ""),
-                evidence=f.get("evidence", ""),
-                severity=f["severity"],
-                confidence=f["confidence"],
-                remediation_advice=advice,
-            )
+            try:
+                advice = get_remediation(
+                    f["vulnerability_type"], f["endpoint"],
+                    f["parameter"], f["payload"],
+                )
+            except Exception as exc:
+                logger.warning("Remediation lookup failed: %s", exc)
+                advice = ""
+            try:
+                insert_finding(
+                    scan_id=scan_id,
+                    vulnerability_type=f["vulnerability_type"],
+                    endpoint=f["endpoint"],
+                    parameter=f["parameter"],
+                    payload=f["payload"],
+                    evidence=f["evidence"],
+                    severity=f["severity"],
+                    confidence=f["confidence"],
+                    remediation_advice=str(advice or ""),
+                )
+            except Exception as exc:
+                logger.exception("Failed to insert finding %s", f)
 
         end_time = datetime.now(timezone.utc).isoformat()
         update_scan_status(scan_id, "Completed", end_time=end_time)
         _emit(scan_id, "status", "Completed")
         _emit(scan_id, "done", f"Scan #{scan_id} complete. {len(all_raw_findings)} finding(s).")
+        terminal_emitted = True
 
     except Exception as exc:
         logger.exception("Scan %d failed", scan_id)
         update_scan_status(scan_id, "Failed")
         _emit(scan_id, "status", "Failed")
         _emit(scan_id, "error", str(exc))
+        terminal_emitted = True
+    finally:
+        if not terminal_emitted:
+            update_scan_status(scan_id, "Failed")
+            _emit(scan_id, "status", "Failed")
+            _emit(scan_id, "error", "Scan terminated unexpectedly.")
 
 @app.get("/api/scans")
 def api_list_scans():
@@ -220,19 +266,31 @@ def api_download_report(scan_id: int):
 
 @app.get("/api/scans/<int:scan_id>/events")
 def api_sse(scan_id: int):
-    if not get_scan(scan_id):
+    scan = get_scan(scan_id)
+    if not scan:
         abort(404)
     q = _get_queue(scan_id)
+
     def event_stream():
         yield "data: connected\n\n"
         while True:
             try:
-                msg = q.get(timeout=25)
+                msg = q.get(timeout=5)
                 yield f"event: {msg['type']}\ndata: {msg['data']}\n\n"
                 if msg["type"] in ("done", "error"):
                     break
             except queue.Empty:
+                current = get_scan(scan_id)
+                if current and current["status"] in ("Completed", "Failed"):
+                    if current["status"] == "Completed":
+                        yield "event: status\ndata: Completed\n\n"
+                        yield f"event: done\ndata: Scan #{scan_id} complete.\n\n"
+                    else:
+                        yield "event: status\ndata: Failed\n\n"
+                        yield f"event: error\ndata: Scan #{scan_id} failed.\n\n"
+                    break
                 yield ": keepalive\n\n"
+
     return Response(event_stream(), mimetype="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 @app.get("/")

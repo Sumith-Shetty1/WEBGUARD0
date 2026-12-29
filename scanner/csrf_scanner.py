@@ -1,17 +1,16 @@
 """
-scanner/csrf_scanner.py – CSRF detection stub.
+scanner/csrf_scanner.py – Safe, read-only CSRF detection module.
 
-STUB: Checks whether discovered forms are missing an anti-CSRF token field.
-Full exploitation (submitting forged requests) is intentionally omitted.
+Checks whether discovered POST forms are missing an anti-CSRF token field.
+Never submits forged requests or mutates the target site.
 """
 from __future__ import annotations
 
-import json
 import logging
-import os
 from typing import Any
 
-from config import PAYLOADS_DIR
+from config import REQUEST_TIMEOUT
+from target_validator import UnauthorisedTargetError, validate_target
 
 logger = logging.getLogger(__name__)
 
@@ -22,40 +21,70 @@ _CSRF_TOKEN_NAMES = {
 
 
 def scan(
-    forms: list[dict[str, Any]],
-    links: list[str],
-    query_params: dict[str, list[str]],
+    forms: list[dict[str, Any]] | None,
+    links: list[str] | None = None,
+    query_params: dict[str, list[str]] | None = None,
     session=None,
-    timeout: int = 10,
+    timeout: int = REQUEST_TIMEOUT,
 ) -> list[dict[str, Any]]:
     """
-    STUB – Identify forms that appear to lack a CSRF protection token.
-    Returns a list of informational (Low confidence) findings.
+    Identify POST forms that appear to lack a CSRF protection token.
+    Read-only inspection; never raises an unhandled exception.
     """
     findings: list[dict[str, Any]] = []
 
-    for form in forms:
-        method = form.get("method", "GET").upper()
-        if method != "POST":
-            continue  # CSRF is relevant only for state-changing POST forms
+    try:
+        if not forms or not isinstance(forms, (list, tuple)):
+            return findings
 
-        action = form.get("action", "")
-        inputs = form.get("inputs", [])
-        input_names = {(inp.get("name", "") or "").lower() for inp in inputs}
-        has_token = bool(input_names & _CSRF_TOKEN_NAMES)
+        for form in forms:
+            try:
+                if not isinstance(form, dict):
+                    continue
 
-        if not has_token:
-            findings.append(
-                {
-                    "vulnerability_type": "CSRF",
-                    "endpoint": action,
-                    "parameter": "(form)",
-                    "payload": "csrf_probe",
-                    "evidence": f"POST form at {action} has no detectable CSRF token field.",
-                    "severity": "Medium",
-                    "confidence": "Low",
+                method = str(form.get("method") or "GET").strip().upper()
+                if method != "POST":
+                    continue  # CSRF is relevant only for state-changing POST forms
+
+                action = str(form.get("action") or "")
+
+                # Respect AUTHORIZED_TARGETS allow-list for absolute URLs
+                if action.lower().startswith(("http://", "https://")):
+                    try:
+                        validate_target(action)
+                    except UnauthorisedTargetError:
+                        logger.warning("[CSRF] Skipping unauthorised form action: %s", action)
+                        continue
+
+                raw_inputs = form.get("inputs") or []
+                if not isinstance(raw_inputs, (list, tuple)):
+                    raw_inputs = []
+
+                input_names = {
+                    str(inp.get("name") or "").strip().lower()
+                    for inp in raw_inputs
+                    if isinstance(inp, dict)
                 }
-            )
-            logger.info("[CSRF-stub] Potential missing token on %s", action)
+                has_token = bool(input_names & _CSRF_TOKEN_NAMES)
+
+                if not has_token:
+                    findings.append(
+                        {
+                            "vulnerability_type": "CSRF",
+                            "endpoint": action,
+                            "parameter": "(form)",
+                            "payload": "csrf_probe",
+                            "evidence": f"POST form at {action or '(current page)'} has no detectable CSRF token field.",
+                            "severity": "Medium",
+                            "confidence": "Low",
+                        }
+                    )
+                    logger.info("[CSRF] Potential missing token on %s", action)
+            except Exception as exc:
+                logger.warning("[CSRF] Skipping malformed form entry: %s", exc)
+                continue
+    except Exception as exc:
+        logger.exception("[CSRF] Unexpected error during CSRF scan: %s", exc)
+        return findings
 
     return findings
