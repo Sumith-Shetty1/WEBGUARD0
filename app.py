@@ -59,6 +59,73 @@ def _normalize_finding(raw: Any) -> dict[str, str] | None:
     }
 
 
+def _dvwa_login(session: Any, target_url: str, timeout: int = 10) -> tuple[bool, str]:
+    """
+    Perform an authenticated login to DVWA using its CSRF user_token,
+    verify the session is authenticated, and set security level to low.
+    Returns (success, message).
+    """
+    from urllib.parse import urlparse
+    from bs4 import BeautifulSoup
+
+    parsed = urlparse(target_url)
+    base_url = f"{parsed.scheme}://{parsed.netloc}"
+
+    try:
+        login_page = session.get(f"{base_url}/login.php", timeout=timeout, allow_redirects=True)
+        soup = BeautifulSoup(login_page.text, "html.parser")
+        token_input = soup.find("input", {"name": "user_token"})
+        user_token = token_input["value"] if token_input and token_input.has_attr("value") else ""
+
+        resp = session.post(
+            f"{base_url}/login.php",
+            data={
+                "username": "admin",
+                "password": "password",
+                "Login": "Login",
+                "user_token": user_token,
+            },
+            timeout=timeout,
+            allow_redirects=True,
+        )
+
+        # Verify login succeeded: not still on login.php and logout.php link is present
+        logged_in = ("login.php" not in (resp.url or "").lower()) and ("logout.php" in (resp.text or "").lower())
+        if not logged_in:
+            idx_resp = session.get(f"{base_url}/index.php", timeout=timeout, allow_redirects=True)
+            logged_in = ("login.php" not in (idx_resp.url or "").lower()) and ("logout.php" in (idx_resp.text or "").lower())
+
+        if not logged_in:
+            return False, (
+                f"DVWA login failed (status={resp.status_code}, final_url={resp.url}). "
+                "If DVWA is freshly started, initialise its database at /setup.php."
+            )
+
+        # Set DVWA security level to low
+        try:
+            sec_page = session.get(f"{base_url}/security.php", timeout=timeout, allow_redirects=True)
+            sec_soup = BeautifulSoup(sec_page.text, "html.parser")
+            sec_tok_input = sec_soup.find("input", {"name": "user_token"})
+            sec_token = sec_tok_input["value"] if sec_tok_input and sec_tok_input.has_attr("value") else ""
+            session.post(
+                f"{base_url}/security.php",
+                data={
+                    "security": "low",
+                    "seclev_submit": "Submit",
+                    "user_token": sec_token,
+                },
+                timeout=timeout,
+                allow_redirects=True,
+            )
+            session.cookies.set("security", "low")
+        except Exception as sec_exc:
+            logger.warning("Could not set DVWA security level to low: %s", sec_exc)
+
+        return True, "Authenticated with DVWA (CSRF token handled, security=low)."
+    except Exception as exc:
+        return False, f"DVWA login error: {exc}"
+
+
 def _run_scan(scan_id: int, target_url: str, modules: list[str]) -> None:
     start_time = datetime.now(timezone.utc).isoformat()
     update_scan_status(scan_id, "In Progress", start_time=start_time)
@@ -68,50 +135,31 @@ def _run_scan(scan_id: int, target_url: str, modules: list[str]) -> None:
     try:
         import crawler
         import requests
-        from bs4 import BeautifulSoup
         from ai_remediation import get_remediation
 
         # --- Setup Authenticated Session (with CSRF token) ---
         session = requests.Session()
         if "localhost:8080" in target_url:
-            try:
-                login_page = session.get("http://localhost:8080/login.php", timeout=10)
-                soup = BeautifulSoup(login_page.text, "html.parser")
-                token_input = soup.find("input", {"name": "user_token"})
-                user_token = token_input["value"] if token_input and token_input.has_attr("value") else ""
-                session.post("http://localhost:8080/login.php", data={
-                    "username": "admin",
-                    "password": "password",
-                    "Login": "Login",
-                    "user_token": user_token,
-                }, timeout=10)
-                _emit(scan_id, "progress", "Authenticated with DVWA (CSRF token handled).")
-            except Exception as exc:
-                logger.warning("DVWA pre-login failed: %s", exc)
-                _emit(scan_id, "module_error", f"DVWA login warning: {exc}")
+            ok, msg = _dvwa_login(session, target_url)
+            if ok:
+                _emit(scan_id, "progress", msg)
+            else:
+                logger.warning("DVWA pre-login failed: %s", msg)
+                _emit(scan_id, "module_error", msg)
 
         # 1. Crawl
         _emit(scan_id, "progress", "Crawling target…")
         crawl_result = crawler.crawl(target_url, session=session)
         _emit(scan_id, "progress", f"Crawl complete: {len(crawl_result.visited_urls)} URLs, {len(crawl_result.forms)} forms.")
 
-        # --- RE-LOGIN (in case the crawler hit /logout.php) ---
+        # --- RE-LOGIN (in case session expired during crawl) ---
         if "localhost:8080" in target_url:
-            try:
-                login_page = session.get("http://localhost:8080/login.php", timeout=10)
-                soup = BeautifulSoup(login_page.text, "html.parser")
-                token_input = soup.find("input", {"name": "user_token"})
-                user_token = token_input["value"] if token_input and token_input.has_attr("value") else ""
-                session.post("http://localhost:8080/login.php", data={
-                    "username": "admin",
-                    "password": "password",
-                    "Login": "Login",
-                    "user_token": user_token,
-                }, timeout=10)
+            ok, msg = _dvwa_login(session, target_url)
+            if ok:
                 _emit(scan_id, "progress", "Re-authenticated with DVWA after crawl.")
-            except Exception as exc:
-                logger.warning("DVWA post-crawl re-login failed: %s", exc)
-                _emit(scan_id, "module_error", f"DVWA re-login warning: {exc}")
+            else:
+                logger.warning("DVWA post-crawl re-login failed: %s", msg)
+                _emit(scan_id, "module_error", msg)
 
         # 2. Run selected scanners (each isolated in its own try/except)
         all_raw_findings: list[dict[str, str]] = []

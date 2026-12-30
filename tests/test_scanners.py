@@ -78,7 +78,7 @@ class TestSQLiScanner:
     def test_detects_reflected_in_query_param(self):
         from scanner import sqli_scanner
 
-        payload = "' OR '1'='1"
+        payload = "1' OR '1'='1"
         reflected_body = f"Search results for: {payload}"
 
         with patch("scanner.sqli_scanner.requests.Session") as MockSession:

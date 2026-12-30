@@ -292,3 +292,145 @@ def test_mixed_scan_isolates_module_error_and_merges_findings(tmp_path, monkeypa
     event_types = [e["type"] for e in events]
     assert "module_error" in event_types
     assert "done" in event_types
+
+
+def test_csrf_scanner_makes_no_http_requests_and_skips_destructive_actions():
+    """csrf_scanner.scan is strictly read-only and skips logout/setup/security/delete."""
+    from scanner import csrf_scanner
+
+    mock_session = MagicMock()
+    forms = [
+        {"method": "POST", "action": "http://localhost:8080/logout.php", "inputs": []},
+        {"method": "POST", "action": "http://localhost:8080/setup.php", "inputs": []},
+        {"method": "POST", "action": "http://localhost:8080/security.php", "inputs": []},
+        {"method": "POST", "action": "http://localhost:8080/user/delete", "inputs": []},
+        {"method": "POST", "action": "http://localhost:8080/vulnerabilities/csrf/", "inputs": [{"name": "password_new"}]},
+    ]
+
+    findings = csrf_scanner.scan(forms, [], {}, session=mock_session)
+    mock_session.post.assert_not_called()
+    mock_session.get.assert_not_called()
+    mock_session.request.assert_not_called()
+
+    assert len(findings) == 1
+    assert findings[0]["endpoint"] == "http://localhost:8080/vulnerabilities/csrf/"
+
+
+def test_authenticated_session_propagates_to_crawler_and_scanners(tmp_path, monkeypatch):
+    """_run_scan passes the same authenticated session to crawler and all scanner modules."""
+    import app as webguard_app
+    import db
+    from init_db import init_db
+    from scanner import csrf_scanner, sqli_scanner, xss_scanner
+
+    test_db = str(tmp_path / "test_session_prop.db")
+    init_db(test_db)
+
+    @contextmanager
+    def _test_get_conn(db_path: str = test_db):
+        conn = sqlite3.connect(test_db)
+        conn.row_factory = sqlite3.Row
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    monkeypatch.setattr(db, "get_conn", _test_get_conn)
+
+    mock_session = MagicMock()
+    fake_crawl = types.SimpleNamespace(
+        visited_urls={"http://localhost:8080/"},
+        links=["http://localhost:8080/"],
+        forms=[],
+        query_params={},
+    )
+
+    seen_sessions = {}
+
+    def fake_crawl_fn(url, session=None, **kwargs):
+        seen_sessions["crawler"] = session
+        return fake_crawl
+
+    def fake_sqli(forms, links, query_params, session=None, **kwargs):
+        seen_sessions["sqli"] = session
+        return []
+
+    def fake_xss(forms, links, query_params, session=None, **kwargs):
+        seen_sessions["xss"] = session
+        return []
+
+    def fake_csrf(forms, links, query_params, session=None, **kwargs):
+        seen_sessions["csrf"] = session
+        return []
+
+    scan_id = db.create_scan("http://localhost:8080")
+    webguard_app._sse_queues.pop(scan_id, None)
+
+    with patch("requests.Session", return_value=mock_session), \
+         patch.object(webguard_app, "_dvwa_login", return_value=(True, "OK")), \
+         patch("crawler.crawl", side_effect=fake_crawl_fn), \
+         patch.object(sqli_scanner, "scan", side_effect=fake_sqli), \
+         patch.object(xss_scanner, "scan", side_effect=fake_xss), \
+         patch.object(csrf_scanner, "scan", side_effect=fake_csrf):
+        webguard_app._run_scan(scan_id, "http://localhost:8080", ["sqli", "xss", "csrf"])
+
+    assert seen_sessions["crawler"] is mock_session
+    assert seen_sessions["sqli"] is mock_session
+    assert seen_sessions["xss"] is mock_session
+    assert seen_sessions["csrf"] is mock_session
+
+
+def test_dvwa_login_with_user_token_and_sqli_xss_findings():
+    """Mocked DVWA login parses user_token, verifies session, and query-param pages yield SQLi/XSS findings."""
+    import app as webguard_app
+    from scanner import sqli_scanner, xss_scanner
+
+    mock_session = MagicMock()
+
+    def fake_get(url, **kwargs):
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.url = url
+        resp.headers = {"Content-Type": "text/html"}
+        if "login.php" in url:
+            resp.text = '<form><input type="hidden" name="user_token" value="tok123"></form>'
+        elif "security.php" in url:
+            resp.text = '<form><input type="hidden" name="user_token" value="sec456"></form>'
+        elif "sqli" in url:
+            resp.text = "You have an error in your SQL syntax; check the manual"
+        elif "xss" in url:
+            from urllib.parse import parse_qs, urlparse
+            name_val = parse_qs(urlparse(url).query).get("name", [""])[0]
+            resp.text = f"Hello {name_val}"
+        else:
+            resp.text = '<a href="logout.php">Logout</a>'
+        return resp
+
+    def fake_post(url, data=None, **kwargs):
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.url = "http://localhost:8080/index.php"
+        resp.text = '<a href="logout.php">Logout</a>'
+        return resp
+
+    mock_session.get.side_effect = fake_get
+    mock_session.post.side_effect = fake_post
+
+    ok, msg = webguard_app._dvwa_login(mock_session, "http://localhost:8080")
+    assert ok is True
+    assert "Authenticated" in msg
+
+    sqli_findings = sqli_scanner.scan(
+        [], [], {"http://localhost:8080/vulnerabilities/sqli/?id=1": ["id"]}, session=mock_session
+    )
+    xss_findings = xss_scanner.scan(
+        [], [], {"http://localhost:8080/vulnerabilities/xss_r/?name=test": ["name"]}, session=mock_session
+    )
+    assert len(sqli_findings) >= 1
+    assert sqli_findings[0]["vulnerability_type"] == "SQLi"
+    assert len(xss_findings) >= 1
+    assert xss_findings[0]["vulnerability_type"] == "XSS"

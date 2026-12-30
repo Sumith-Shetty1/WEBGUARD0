@@ -47,9 +47,14 @@ def scan(
                     continue  # CSRF is relevant only for state-changing POST forms
 
                 action = str(form.get("action") or "")
+                action_lower = action.lower()
+
+                # Never flag/touch destructive or auth/admin endpoints
+                if any(skip in action_lower for skip in ("logout", "setup", "security", "delete")):
+                    continue
 
                 # Respect AUTHORIZED_TARGETS allow-list for absolute URLs
-                if action.lower().startswith(("http://", "https://")):
+                if action_lower.startswith(("http://", "https://")):
                     try:
                         validate_target(action)
                     except UnauthorisedTargetError:

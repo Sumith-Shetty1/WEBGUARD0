@@ -87,27 +87,30 @@ def crawl(
             continue
 
         result.visited_urls.add(current_url)
-        result.links.append(current_url)
+        effective_url = resp.url or current_url
+        result.links.append(effective_url)
 
-        qs = parse_qs(urlparse(current_url).query)
+        qs = parse_qs(urlparse(effective_url).query)
         if qs:
-            result.query_params[current_url] = list(qs.keys())
+            result.query_params[effective_url] = list(qs.keys())
 
         content_type = resp.headers.get("Content-Type", "")
-        if "html" not in content_type:
+        if "html" not in content_type.lower():
             continue
 
         soup = BeautifulSoup(resp.text, "html.parser")
-        result.forms.extend(_extract_forms(current_url, soup))
+        result.forms.extend(_extract_forms(effective_url, soup))
 
         if depth < max_depth:
             for a_tag in soup.find_all("a", href=True):
                 href = a_tag["href"]
-                next_url = urljoin(current_url, href).split("#")[0].rstrip("/")
-                
+                if not href or href.startswith(("javascript:", "mailto:", "#")):
+                    continue
+                next_url = urljoin(effective_url, href).split("#")[0]
+
                 if "logout" in next_url.lower():
                     continue
-                    
+
                 if next_url not in result.visited_urls and _same_host(start_url, next_url):
                     queue.append((next_url, depth + 1))
 
